@@ -501,6 +501,69 @@ Both reuse the stock `RecordJointTrajectory`, `SaveJointTrajectoryToYaml`,
 - An empty run-time text input reaches the tree as `null`, so `null` is refused
   as a name or folder.
 
+## Gamepad teleoperation
+
+A USB Xbox controller drives the arm through the standard MoveIt Pro 10.2
+[gamepad teleoperation](https://docs.picknik.ai/hardware_guides/input_devices/gamepad_teleop/).
+The Desktop App reads the controller through the browser Gamepad API. No ROS
+joy node, container device access or extra configuration is needed. This
+config, the mock and the simulation config already provide the
+`velocity_force_controller` and `pose_jog.yaml` that Pose jog needs.
+
+- Use a USB cable. Xbox controllers use the in-kernel `xpad` driver. The Xbox
+  Wireless Adapter dongle needs an out-of-tree driver.
+- Keep the Desktop App window focused, and press a button once so the
+  controller is shown to the page. Open **Teleoperation**, then the **Pose** or
+  **IMarker** tab. **Game Controllers** at the bottom of the sidebar shows the
+  mapping.
+- Check that exactly one gamepad is listed, with mapping `standard`, before
+  moving the arm. A second joystick-class device, such as a motherboard LED
+  controller, is also polled. If its axes rest away from center, it commands
+  motion.
+- There is no enable or dead-man button. In Pose, a stick past 40% moves the
+  arm, and releasing it stops the arm. The gripper, joint jog and mode changes
+  use the UI buttons.
+- Speed is the sidebar **Teleoperation Speed**, 50% by default and 10-100%. It
+  scales this config's 0.25 m/s and 1.0 rad/s Cartesian limits. Joint velocity
+  stays capped at 0.3 rad/s.
+
+In Pose, the twist goes to `gripper_end` in the tool frame by default:
+
+| Control | Pose command |
+| --- | --- |
+| Left stick left / right | +X / -X |
+| Left stick down / up | +Y / -Y |
+| RT / LT | +Z / -Z (analog) |
+| Right stick up / down | +X rotation / -X rotation |
+| Right stick left / right | +Y rotation / -Y rotation |
+| RB / LB | +Z rotation / -Z rotation |
+| A, B, X, Y | none |
+
+In IMarker, the same axes move the interactive marker in the world frame.
+Releasing the sticks requests a plan. **A** plans, **B** approves and executes,
+**X** resets the marker and **Y** rejects the plan. Keep **Require Approval**
+on, so that only **B** moves the arm.
+
+In MoveIt Pro 10.2, the Pose D-pad highlight shows the opposite sign for X, Y
+and Y rotation. The arm follows the table above. The mapping was verified in the
+MuJoCo simulation with an emulated controller. Physical use still needs a
+reduced-speed check with an operator present.
+
+First physical check, after the single `standard` gamepad check above:
+
+1. Stand at the arm, within reach of the power switch. Bring the arm to a known
+   safe pose, for example the Raised waypoint with **Move to Raised**.
+2. Open **Teleoperation** > **Pose** and set **Teleoperation Speed** to 10%.
+3. There is no enable or dead-man button. A deflected stick moves the arm at
+   once, and releasing all inputs sends zero velocity and stops it.
+4. Press one input at a time for about one second, releasing between presses:
+   RT, then LT for tool Z, then the left stick in each direction. Confirm the
+   arm stops on each release.
+5. Stop at any time by releasing the controller or pressing the UI Stop button.
+   When finished, return home with **Return reBot Leader Home**.
+6. Only then raise the speed, or try rotations and IMarker, where **B**
+   executes the planned motion.
+
 ## Verification and rollback
 
 [Virtual CAN qualification](docs/vcan-qualification.md) runs the driver and this
