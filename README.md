@@ -167,14 +167,15 @@ The gitlink, rather than a floating branch name, fixes each revision.
 
 | Repository | Commit | Purpose |
 | --- | --- | --- |
-| [PickNikRobotics/robstride_hardware_interface](https://github.com/PickNikRobotics/robstride_hardware_interface) | `f72b2d2b52bed069a68254a16b5ece2351bc3b47` | Safe relax, measured-pose engage, soft limits and thermal handoff |
+| [PickNikRobotics/robstride_hardware_interface](https://github.com/PickNikRobotics/robstride_hardware_interface) | `ce6e8811e528a75e2a415d290962b5a5a65ef67c` | Safe relax, measured-pose engage, soft limits, thermal handoff and measured-velocity deadband |
 | [PickNikRobotics/RobstrideSDK](https://github.com/PickNikRobotics/RobstrideSDK) | `9d070193758b4d88d065f1b8add815c0f540cebc` | Fault-frame routing, decoding and temperature freshness |
 | [kmj060703/robstride_interfaces](https://github.com/kmj060703/robstride_interfaces) | `8278bb1bf3d8f1fb07803459e1de4e14e10b8fc0` | Driver messages/services |
 | [Seeed-Projects/reBot-DevArm](https://github.com/Seeed-Projects/reBot-DevArm) | `58f9e433deec2ba118c5c22d60c07b9897e92acc` | Stock description and editable mechanical sources |
 
-The driver pin is `main` with the merged
-[safe-relax change](https://github.com/PickNikRobotics/robstride_hardware_interface/pull/4)
-and [joint-coordinate/soft-limit change](https://github.com/PickNikRobotics/robstride_hardware_interface/pull/3).
+The driver pin includes
+[safe-relax](https://github.com/PickNikRobotics/robstride_hardware_interface/pull/4),
+[joint-coordinate/soft-limit](https://github.com/PickNikRobotics/robstride_hardware_interface/pull/3),
+and [measured-velocity deadband](https://github.com/PickNikRobotics/robstride_hardware_interface/pull/6).
 The SDK revision above is an integration topic commit, not a merged fork
 default. Publication of topic revisions is a prerequisite for publishing these gitlinks.
 

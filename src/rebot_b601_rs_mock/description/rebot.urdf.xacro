@@ -443,10 +443,11 @@
     <origin xyz="${world_to_base_xyz}" rpy="${world_to_base_rpy}" />
   </joint>
   <xacro:property name="arm_mode" value="${dict(motion='motion', position_csp='position_csp')['$(arg arm_control_mode)']}" />
-  <xacro:macro name="rebot_joint" params="name id model kp kd mode:=${arm_mode} feedforward:=true">
+  <xacro:macro name="rebot_joint" params="name id model kp kd velocity_deadband mode:=${arm_mode} feedforward:=true">
     <joint name="${name}">
       <xacro:if value="${'$(arg hardware_interface)' == 'real'}">
         <param name="id">${id}</param>
+        <param name="velocity_deadband">${velocity_deadband}</param>
       </xacro:if>
       <command_interface name="position" />
       <xacro:if value="${'$(arg arm_effort_command)' == 'true' and '$(arg hardware_interface)' == 'real' and mode == 'motion' and feedforward}">
@@ -504,13 +505,13 @@
           <param name="relax_safe_poses_file">${relax_safe_poses_path}</param>
         </xacro:if>
       </hardware>
-      <xacro:rebot_joint name="joint1" id="1" model="RS06" kp="50.0" kd="3.0" />
-      <xacro:rebot_joint name="joint2" id="2" model="RS06" kp="150.0" kd="10.0" />
-      <xacro:rebot_joint name="joint3" id="3" model="RS06" kp="150.0" kd="10.0" />
-      <xacro:rebot_joint name="joint4" id="4" model="RS00" kp="50.0" kd="5.0" />
-      <xacro:rebot_joint name="joint5" id="5" model="RS00" kp="50.0" kd="4.0" />
-      <xacro:rebot_joint name="joint6" id="6" model="RS00" kp="50.0" kd="4.0" />
-      <xacro:rebot_joint name="joint7" id="7" model="RS00" kp="$(arg jaw_kp)" kd="$(arg jaw_kd)" mode="motion" feedforward="false" />
+      <xacro:rebot_joint name="joint1" id="1" model="RS06" kp="50.0" kd="3.0" velocity_deadband="0.26" />
+      <xacro:rebot_joint name="joint2" id="2" model="RS06" kp="150.0" kd="10.0" velocity_deadband="0.26" />
+      <xacro:rebot_joint name="joint3" id="3" model="RS06" kp="150.0" kd="10.0" velocity_deadband="0.28" />
+      <xacro:rebot_joint name="joint4" id="4" model="RS00" kp="50.0" kd="5.0" velocity_deadband="0.14" />
+      <xacro:rebot_joint name="joint5" id="5" model="RS00" kp="50.0" kd="4.0" velocity_deadband="0.14" />
+      <xacro:rebot_joint name="joint6" id="6" model="RS00" kp="50.0" kd="4.0" velocity_deadband="0.14" />
+      <xacro:rebot_joint name="joint7" id="7" model="RS00" kp="$(arg jaw_kp)" kd="$(arg jaw_kd)" velocity_deadband="0.13" mode="motion" feedforward="false" />
     </ros2_control>
   </xacro:if>
   <xacro:if value="${'$(arg hardware_interface)' == 'mujoco'}">
