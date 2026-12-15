@@ -44,6 +44,22 @@ def test_backend_isolation(mode, plugin, sim_time):
     assert [p.text for p in robot.findall("ros2_control/hardware/plugin")] == [plugin]
     assert config.ros_global_params["use_sim_time"] is sim_time
     assert robot.findall("ros2_control/sensor") == []
+    deadband_params = [
+        joint.find("param[@name='velocity_deadband']")
+        for joint in robot.findall("ros2_control/joint")
+    ]
+    if mode == "hw":
+        assert [float(param.text) for param in deadband_params] == [
+            0.26,
+            0.26,
+            0.28,
+            0.14,
+            0.14,
+            0.14,
+            0.13,
+        ]
+    else:
+        assert robot.findall(".//param[@name='velocity_deadband']") == []
     if mode != "sim":
         controller_path = (
             Path(get_package_share_directory("rebot_b601_rs_mock"))
