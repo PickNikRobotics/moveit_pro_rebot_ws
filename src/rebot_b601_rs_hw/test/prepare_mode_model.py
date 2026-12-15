@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 import xacro
 
 
-def prepare(source, destination):
+def prepare(source, destination, safe_poses_file):
     robot = ET.fromstring(
         xacro.process_file(
             source,
@@ -21,6 +21,7 @@ def prepare(source, destination):
                 "hardware_interface": "real",
                 "arm_control_mode": "motion",
                 "arm_effort_command": "true",
+                "relax_safe_poses_file": safe_poses_file,
             },
         ).toxml()
     )
