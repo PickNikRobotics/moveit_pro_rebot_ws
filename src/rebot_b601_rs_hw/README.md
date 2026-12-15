@@ -77,6 +77,22 @@ moveit_pro run --user-workspace "$PWD" --config-package rebot_b601_rs_hw --headl
 This command is for a commissioned physical installation. It was not executed
 as part of the simulation/repository migration.
 
+## Measured-velocity deadband
+
+The real RobStride backend sets `velocity_deadband` on each ros2_control joint. A measured joint-frame velocity whose absolute value is below its joint's value is reported as exactly `0 rad/s`; a value at or above the threshold is unchanged. Position, effort and commands are unchanged. The setting removes measured standstill noise that can seed a new Pose-jog controller stream, but it also reports real motion below the threshold as zero. Mock and MuJoCo do not receive this driver-only parameter.
+
+| Joint | `velocity_deadband` (rad/s) |
+| --- | --- |
+| `joint1` | 0.26 |
+| `joint2` | 0.26 |
+| `joint3` | 0.28 |
+| `joint4` | 0.14 |
+| `joint5` | 0.14 |
+| `joint6` | 0.14 |
+| `joint7` | 0.13 |
+
+These values are the torque-on standstill absolute-velocity p99.99 for each joint, rounded up to `0.01 rad/s`, from 1,310,382 samples. Do not reuse them for a different arm or change one without measuring that installation's standstill feedback and checking its consumers of measured velocity. To tune a value, edit the real-only `velocity_deadband` argument on that joint in the shared ros2_control Xacro, `../rebot_b601_rs_mock/description/rebot.urdf.xacro`, rebuild the affected hardware configuration, run its configuration tests, and restart the physical backend. The stock and Boston hardware Xacros inherit that block.
+
 ## Gemini 305 wrist camera
 
 The physical driver's `rebot_drivers.launch.py` includes the Gemini 305 launch,
