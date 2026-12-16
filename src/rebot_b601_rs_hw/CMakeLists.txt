@@ -116,10 +116,14 @@ if(BUILD_TESTING)
     moveit_pro_base::moveit_pro_base_robot_state)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(TEST_MODE_URDF ${CMAKE_CURRENT_BINARY_DIR}/mode_memory.urdf)
+  # This package is not in the ament index until install. Pass its configured
+  # safe-pose snapshot explicitly so fixture generation has no self-dependency.
   add_custom_command(OUTPUT ${TEST_MODE_URDF}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/prepare_mode_model.py
       ${MOCK_SHARE}/description/rebot.urdf.xacro ${TEST_MODE_URDF}
-    DEPENDS ${MOCK_SHARE}/description/rebot.urdf.xacro test/prepare_mode_model.py VERBATIM)
+      ${CMAKE_CURRENT_BINARY_DIR}/config/relax_safe_poses.yaml
+    DEPENDS ${MOCK_SHARE}/description/rebot.urdf.xacro
+      ${CMAKE_CURRENT_BINARY_DIR}/config/relax_safe_poses.yaml test/prepare_mode_model.py VERBATIM)
   add_custom_target(mode_memory_model DEPENDS ${TEST_MODE_URDF})
   add_executable(test_gravity_mode_execution test/test_gravity_mode_execution.cpp)
   add_dependencies(test_gravity_mode_execution mode_memory_model)
