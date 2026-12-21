@@ -1,85 +1,89 @@
 # reBot B601-RS physical backend
 
-This 10.x/Jazzy config inherits the same stock arm and native jaw through the
-simulation config, then selects `robstride_hardware_interface/RobstrideHardware`
-and wall time. It has a stock Gemini 305 wrist-camera launch, no simulated
-sensor and no simulation-only controller. Hardware defaults to motion (MIT
-spring) mode with normal configured kp/kd. JTAC owns all seven position
-interfaces; the active standalone gravity controller owns the six arm effort
-interfaces. The jaw has no gravity effort command interface.
+`rebot_b601_rs_hw` is the MoveIt Pro 10.x / ROS 2 Jazzy configuration that drives the stock Seeed reBot B601-RS arm and its native jaw over SocketCAN. It inherits the stock model, planning setup, controllers, and Objectives through `rebot_b601_rs_sim`, then selects `robstride_hardware_interface/RobstrideHardware` and wall time.
 
-## Integration status
+The physical configuration launches the thermal guard and stock Gemini 305 wrist-camera launch. It has no simulated sensor or simulation-only controller. JTAC owns all seven position interfaces; the standalone gravity controller owns the six arm effort interfaces.
 
-The stock model/controller composition is a software migration, not a physical
-acceptance. The physical backend launches the preserved thermal guard with its
-native HOME dependency, using the three shared recovery helpers. The latch is
-100°C with 75°C clear, matching the source configuration. Mock/MuJoCo do not
-launch the guard. Commissioning still requires separately authorized physical
-recovery checks; offline closure is not a hardware safety certification.
-[Source provenance and limitations](docs/source-provenance.md) distinguish
-migrated functionality from unverified runtime behavior.
+Complete the [reBot B601-RS hardware setup guide](https://docs.picknik.ai/hardware_guides/robot_arms/rebot_b601_rs_hardware_setup_guide/) before using this package on hardware. It covers mounting, wiring, host SocketCAN, USB permissions, commissioning, and a torque-disabled inspection.
 
-## Thermal recovery
+The arm has no brakes. HOME, folded on its built-in stops, is the stock configuration's only measured torque-off rest pose; that bench evidence is not certification, and elsewhere the unbraked arm can fall. Activation probes positions with Stop frames that can release torque left by an earlier deployment, so support the arm at verified HOME before activation or restart.
 
-The RobStride driver latches a thermal trip when any motor reaches 100°C or
-higher. It refuses new activation and torque-enable requests while latched;
-cooling alone does not clear it. Once all motors report below 75°C, a fresh
-stationary-HOME recovery attestation with all motors OFF is required to clear
-the latch. A trip received while every motor is already OFF remains OFF; the
-guard does not request HOME or enable torque in that case.
+A software stop or Runtime exit is not power isolation. Validate and use the installation's independent power-isolation procedure before physical motion. Return to a supported HOME pose under power before normal shutdown; the arm can remain rigid after the Runtime stops until motor power is cut.
 
-For a new latch with fresh healthy feedback from all enabled motors, the guard
-first makes JTAC active (switching it in and deactivating only controllers that
-claim its command interfaces, when Mirror or jog left another owner), then sends
-JTAC a nonzero-stamped stationary goal with two identical measured
-seven-joint poses. After two advancing controller-reference samples match that
-pose, it restores the configured `kd` for arm motor IDs 1–6, then their `kp`,
-one acknowledged request at a time through
-`/robstride_hardware_interface/set_data_to_robstride`. The values come from
-the initial `/robot_description` GPIO configuration; the jaw gains and gravity
-compensation are unchanged. JTAC stays active and the stationary goal remains
-observable for up to 10 s while gains are restored.
+Do not use the installed RobStride vendor CLI on an enabled motor. Its controller context can disable the motor when it exits. Use the owning MoveIt Pro driver, and do not run a competing motion or gain writer while the arm is enabled.
 
-Only after that restore does the guard cancel the active Objective, cancel its
-own anchor goal and wait for its terminal status (JTAC would stitch HOME onto an
-executing goal), and request **Return reBot Leader Home**. It waits for success and fresh stationary HOME
-for 0.5 s, then asks the owning driver to turn torque OFF. A failed anchor,
-reference check, gain request, cancellation, HOME, or HOME verification leaves
-the latch set and never disables away from HOME. Gain requests are bounded to
-0.5 s and not retried or rolled back; their acknowledgement means the driver
-queued a write, not that the motor read back an atomic gain update. This
-requires no competing motion or gain writer and is not physical no-snap proof.
+This is a software integration, not physical acceptance. Commissioning still requires separately authorized recovery checks. Package tests, mock hardware, and MuJoCo do not certify physical safety, recovery, torque-off, or motion.
 
-## Before starting hardware
+## Quick start
 
-The arm has no brakes. Activation probes positions using Stop frames, which
-can release torque left by an earlier deployment. Support the arm at its
-verified home pose before activation or a restart. Bring up a new installation
-with `torque_enable: "false"` in this config's `hardware.robot_description.urdf_params`
-to inspect readable, uncommanded state. Confirm zero, signs, addressing and
-limits before enabling torque. A software stop is not power isolation.
+Start with the arm supported at verified HOME and the host CAN interface prepared as described in the setup guide. Torque-enabled steps require a commissioned arm.
 
-Set up the host SocketCAN adapter at **1 Mbps**, `txqueuelen 1000`, before
-starting the physical backend. The driver's installed `setup_can.sh` documents
-the host setup. This workspace does not run that setup automatically.
-`can_interface` defaults to `can0`; override it explicitly for a different bus.
-IDs 1–7 and host/master ID 253 must match the actual motors.
+1. Build from the workspace root:
 
-SocketCAN interfaces belong to network namespaces. A normal named simulation
-instance does not expose the host CAN interface, and mounting `/dev` does not
-expose it. Use the release's documented host-network physical deployment;
-for the standard 10.x CLI this is the deployment without `--instance`:
+   ```bash
+   moveit_pro build --user-workspace "$PWD" user_workspace
+   ```
 
-```bash
-moveit_pro run --user-workspace "$PWD" --config-package rebot_b601_rs_hw --headless
-```
+2. For a new or rebuilt arm, make a torque-disabled inspection the first physical action; skip this step only for an already commissioned arm. Create a child configuration with this override, rebuild it, and launch it in place of the stock package. Inspect motor IDs, zero, joint signs, limits, and fault state before enabling torque. This selects only the startup state; do not run motion Objectives during the inspection.
 
-This command is for a commissioned physical installation. It was not executed
-as part of the simulation/repository migration.
+   ```yaml
+   based_on_package: rebot_b601_rs_hw
+   hardware:
+     robot_description:
+       urdf_params:
+       - torque_enable: "false"
+   ```
+
+   ```bash
+   moveit_pro run --user-workspace "$PWD" --config-package <child_config_package> --headless
+   ```
+
+3. Only for a commissioned arm (after the step 2 inspection passes and commissioning per the setup guide is complete), stop any inspection Runtime and launch the stock physical configuration, which enables torque by default, without `--instance` so the Runtime can see host SocketCAN:
+
+   ```bash
+   moveit_pro run --user-workspace "$PWD" --config-package rebot_b601_rs_hw --headless
+   ```
+
+4. Connect the separately installed MoveIt Pro Desktop App to the Runtime. Before stopping the Runtime after physical motion, finish or cancel every trajectory, teleoperation session, and queued motion, then run **Relax at HOME**. If it fails, torque stays on; do not force torque off away from HOME.
+
+A named instance does not expose the host CAN interface, and mounting `/dev` does not change that. `can_interface` defaults to `can0`; configure it at 1 Mbit/s with `txqueuelen 1000`, and reapply host configuration after an adapter replug. Override `can_interface` explicitly for a different bus. Motor IDs 1–7 and host/master ID 253 must match the arm.
+
+## Configuration reference
+
+| Source | Purpose |
+| --- | --- |
+| `config/config.yaml` | Selects `hardware_interface: real`, `arm_control_mode: motion`, arm effort commands, wall time, the physical driver launch, JTAC, and the gravity controller. |
+| `../rebot_b601_rs_mock/description/rebot.urdf.xacro` | Defines inherited RobStride parameters including `can_interface`, `torque_enable`, motor IDs, gains, thermal thresholds, and velocity deadbands. |
+| `config/relax_safe_poses.yaml` | The sole source of HOME positions, tolerances, and stillness limits used by guarded torque-off and generated HOME resources. |
+| `config/wrist_camera.yaml` | Enables the optional wrist camera and defines its serial-selection and color-stream settings. |
+| `description/rebot.urdf.xacro` | Adds the nominal wrist-camera frame. A child configuration overrides `wrist_camera_color_optical_xyz` and `wrist_camera_color_optical_rpy` after hand-eye calibration. |
+
+The physical driver defaults to MIT spring mode and requires fresh measured positions before activation. Do not treat stock gains, joint allowances, or the nominal gravity model as calibration for a different arm. Keep per-unit measurements and fitted gravity gains in a child configuration.
+
+| Event | Configured behavior |
+| --- | --- |
+| Clean deactivation | Reachable motors hold their measured targets. |
+| Process exit | Closing the bus does not send Disable. `hold_torque_on_deactivate: true` is paired with `motor_can_timeout_ms: 0` so a motor watchdog does not release torque after the bus closes. |
+| Joint loss or fault | `freeze_on_joint_loss: true` latches a freeze, holds reachable joints, and ignores later controller commands. A fault reset alone does not rejoin the motor or resume motion. |
+
+The stock joint allowances are J2/J3 lower allowances of -0.02/-0.01 rad, a J3 upper allowance of 4.181336912266 rad, and a J7 feedback allowance of -0.15 to 6.10 rad ([J7/J3 evidence and safe nominal targets](../../README.md#jaw-feedback-allowance)). The shared arm/jaw path tolerance is `0.20 rad`, and J2 `max_feedforward_effort` is 18 Nm; the [model notice](../rebot_b601_rs_mock/description/NOTICE.md) records their provenance. Feedback allowances are not motion targets or permission to increase jaw travel. Motor status and fault telemetry remain available through the pinned driver's `~/robstride_state` topic and services.
+
+### Controllers
+
+| Controller | Role on hardware |
+| --- | --- |
+| `joint_trajectory_admittance_controller` (JTAC) | Starts active and owns all seven position interfaces. It receives trajectory, waypoint, gripper, and measured-pose anchor goals. |
+| `gravity_compensation_controller` | Starts active beside JTAC and owns arm effort interfaces for `joint1`–`joint6`. It uses the nominal `base_link` → `gripper_end` model, unit gains, zero offsets, and the native-finger payload. |
+| `joint_velocity_controller`, `gripper_joint_velocity_controller`, and `velocity_force_controller` | Start inactive and are selected by Teleoperate. Controller switching leaves one owner per command interface. |
+| `leader_position_controller` | Declared but inactive unless a leader-enabled child configuration selects it. |
+
+The controller manager runs at 100 Hz. The gravity controller does not supply position holding, damping, a stop policy, or a new torque limit. Hardware feedforward remains bounded by the driver's configured cap and SDK wire range; commanded effort does not prove delivered effort.
 
 ## Measured-velocity deadband
 
-The real RobStride backend sets `velocity_deadband` on each ros2_control joint. A measured joint-frame velocity whose absolute value is below its joint's value is reported as exactly `0 rad/s`; a value at or above the threshold is unchanged. Position, effort and commands are unchanged. The setting removes measured standstill noise that can seed a new Pose-jog controller stream, but it also reports real motion below the threshold as zero. Mock and MuJoCo do not receive this driver-only parameter.
+The real RobStride backend applies `velocity_deadband` per ros2_control joint. A measured joint-frame velocity below its threshold reports as exactly `0 rad/s`; a value at or above the threshold is unchanged. Position, effort, and commands are unchanged.
+
+This removes standstill noise that can seed a new Pose Jog stream, but it also hides real motion below the threshold. Mock and MuJoCo do not receive this driver-only parameter.
 
 | Joint | `velocity_deadband` (rad/s) |
 | --- | --- |
@@ -91,298 +95,97 @@ The real RobStride backend sets `velocity_deadband` on each ros2_control joint. 
 | `joint6` | 0.14 |
 | `joint7` | 0.13 |
 
-These values are the torque-on standstill absolute-velocity p99.99 for each joint, rounded up to `0.01 rad/s`, from 1,310,382 samples. Do not reuse them for a different arm or change one without measuring that installation's standstill feedback and checking its consumers of measured velocity. To tune a value, edit the real-only `velocity_deadband` argument on that joint in the shared ros2_control Xacro, `../rebot_b601_rs_mock/description/rebot.urdf.xacro`, rebuild the affected hardware configuration, run its configuration tests, and restart the physical backend. The stock and Boston hardware Xacros inherit that block.
+Do not reuse these values for another arm or change one without measuring that installation's standstill feedback and checking every measured-velocity consumer. Change the real-only `velocity_deadband` argument in `../rebot_b601_rs_mock/description/rebot.urdf.xacro`, rebuild every affected hardware configuration, run its configuration tests, and restart the physical backend.
 
 ## Gemini 305 wrist camera
 
-The physical driver's `rebot_drivers.launch.py` includes the Gemini 305 launch,
-and `config/wrist_camera.yaml` sets `enable_wrist_camera: true` by default. The
-launch detects USB device `2bc5:0840` before starting
-`orbbec_camera/orbbec_camera_node`; when no camera is attached it logs a warning
-and skips the driver, leaving the arm backend available. To turn the camera off
-entirely (no USB probe, no driver), set `enable_wrist_camera: false` in
-`config/wrist_camera.yaml`, rebuild the package, then restart the physical
-backend. Mock and MuJoCo never include this launch. Leave
-`wrist_camera_serial_number` empty to let the driver select its first device,
-or set it only for a host with multiple cameras. The scan runs once during
-startup; attach or reconnect a camera, then restart the physical backend to
-start its driver.
+The [setup guide](https://docs.picknik.ai/hardware_guides/robot_arms/rebot_b601_rs_hardware_setup_guide/) covers Gemini 305 mounting, host udev setup, bring-up, and troubleshooting. The physical camera launch probes USB device `2bc5:0840` once per Runtime start and leaves the arm backend available when the camera or driver is absent.
 
-The driver must be `orbbec_camera` **2.10.6 or newer**. Older releases,
-including the 2.7.6 apt package in MoveIt Pro's pinned ROS snapshot, label the
-Gemini 305's 8-term rational distortion `plumb_bob`, so `DetectCharucoBoard`
-and the stock hand-eye calibration reject its `camera_info`. The workspace
-therefore builds `orbbec_camera`, `orbbec_camera_msgs` and `orbbec_description`
-from the `src/external_dependencies/OrbbecSDK_ROS2` submodule, pinned to
-v2.10.7; the image's `rosdep install --skip-keys orbbec_camera` never installs
-the apt package, even when the submodule is not initialized. The root
-`colcon.meta` builds `orbbec_camera` and `orbbec_camera_msgs` with
-`BUILD_TESTING=OFF`, and compiles `orbbec_camera` with gcc because its
-unconditional `-Werror` fails under clang; see the root README for a shallow
-[submodule fetch](../../README.md#immutable-source-dependencies). Keep the
-distortion coefficients as published; never truncate them to five terms.
-Startup skips the driver when none is built, leaving the arm backend available.
+`config/wrist_camera.yaml` defaults `enable_wrist_camera: true`, `wrist_camera_serial_number: ""`, and a color-only `1280×800` MJPG / 10 Hz stream under `/wrist_mounted_camera`. Set `enable_wrist_camera: false` to skip the probe and driver, then rebuild and restart. Set a serial only on a host with multiple cameras. Attach or reconnect a camera before restarting because the probe does not repeat. Mock and MuJoCo never include this launch or camera frame.
 
-Driver 2.10.7 always registers two services that write files as the driver's
-user to a caller-chosen path: `/wrist_mounted_camera/export_config_json`
-(device configuration JSON) and `/wrist_mounted_camera/set_bag_recording`
-(stream recording). The driver offers no parameter to disable them, and any
-participant on the ROS domain can call them, outside the frontend's protected
-endpoints. The deployment assumes a trusted robot network and DDS domain.
+Use `orbbec_camera` 2.10.6 or newer. This workspace pins `OrbbecSDK_ROS2` to v2.10.7 because older drivers label the Gemini 305's eight-term distortion as `plumb_bob`, which stock hand-eye tools reject. Keep the published distortion coefficients; do not truncate them to five terms.
 
-The launch publishes color only at **1280×800 MJPG, 10 Hz** under
-`/wrist_mounted_camera`. It leaves `color_info_url` unset so the driver derives
-`camera_info` from the active device's factory stream calibration, disables
-depth/IR/point clouds, and does not publish driver TF.
-`ae_reference_stream: color` meters auto-exposure from the color stream rather
-than the disabled depth stream, and `enable_color_auto_exposure: true` turns
-color AE on at every start, because 2.10.x applies it only when supplied. No
-exposure value, gain or AE region of interest is overridden. The robot
-description is the sole source of
-`wrist_mounted_camera_color_optical_frame`.
+The stock `gripper_end` to camera-optical-frame transform is a nominal CAD estimate, not a calibrated mount. Override `wrist_camera_color_optical_xyz` and `wrist_camera_color_optical_rpy` in a child configuration before using this frame for measured perception or motion, then rebuild and restart. The camera frame has no body, collision, or inertial geometry.
 
-Install Orbbec's host USB rule before connecting the camera; the container's
-`/dev` mount does not replace host udev configuration:
-
-```bash
-sudo install -m 644 \
-  src/external_dependencies/OrbbecSDK_ROS2/orbbec_camera/scripts/99-obsensor-libusb.rules \
-  /etc/udev/rules.d/99-obsensor-libusb.rules
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-```
-
-The stock `gripper_end` →
-`wrist_mounted_camera_color_optical_frame` transform is a nominal CAD/geometry
-estimate, not a calibrated hand-eye result. It has no serial-specific value.
-These source settings are not physical-camera acceptance; verify the selected
-driver image and stream on a commissioned host before using the camera. A
-downstream office package must override
-`wrist_camera_color_optical_xyz` and `wrist_camera_color_optical_rpy` with its
-own calibrated mount before using the frame for measured perception or motion.
-`urdf_params` merge by parameter key, so the child config needs only its two
-calibrated entries:
-
-```yaml
-hardware:
-  robot_description:
-    urdf_params:
-    - wrist_camera_color_optical_xyz: "x y z"
-    - wrist_camera_color_optical_rpy: "roll pitch yaw"
-```
-
-Build the child config and restart the backend after changing that source. The
-stock camera frame has no body, collision or inertial geometry. The mock and
-MuJoCo descriptions gain no camera frame.
-
-## Preserved torque and fault behavior
-
-| Event | Configured behavior |
-| --- | --- |
-| Clean deactivation | Keep reachable motors holding their measured targets |
-| Process exits | Closing the bus does not send Disable |
-| Joint loss or fault | Latch freeze, hold reachable joints, ignore further controller commands |
-
-`hold_torque_on_deactivate: true` is paired with `motor_can_timeout_ms: 0`.
-An enabled motor watchdog could otherwise release torque after the bus closes.
-`freeze_on_joint_loss: true` preserves the latched joint-loss behavior.
-A fault reset alone does not rejoin the lost motor or resume motion.
-The driver requires fresh measured positions before activation.
-
-Return reBot Leader Home calls the driver's `engage` Trigger service before
-any controller switch or motion, then retains torque and the normal trajectory
-controller. It holds the jaw during the arm legs, waits 0.5 s at HOME,
-runs the config-specific `reBot Notify Leader Home` subtree, then attempts the
-configured HOME jaw target (nominal zero). The stock notification is a no-op;
-Boston's override retains the optional `/rebot_leader_bridge/home_verified`
-call wrapped in `ForceSuccess`.
-The notification and close are best-effort, so a successful HOME result
-alone does not prove that the jaw closed. The bridge clears a failed-HOME
-latch only with fresh, stationary arm feedback at HOME and healthy enabled
-motors, while Mirror is inactive and no thermal trip is latched.
-
-Return to a supported home pose under power before normal shutdown. The arm
-can remain rigid after the process stops until motor power is cut. A restart
-with torque disabled is itself a commissioning operation, with the arm
-supported. Validate the manufacturer's independent stop/power-isolation path
-before physical motion. The model, reference waypoints and software holding
-policy do not establish that an installation is safe to operate.
-
-Keep per-unit measurements and fitted gravity gains in the office configuration.
-Reusable tuning from the integrated source is shared by the stock configs:
-J2/J3 lower allowances -0.02/-0.01 rad, J3 upper allowance 4.181336912266 rad
-and J7 feedback allowance -0.15 to 6.10 rad
-([evidence and safe nominal targets](../../README.md#jaw-feedback-allowance)),
-shared arm/jaw path tolerance 0.20 rad,
-and J2 `max_feedforward_effort` 18 Nm. Other feedforward caps retain their driver
-defaults. The arm kp/kd values, jaw kp=12/kd=0.5 and 100 Hz update rate are retained.
-These defaults are not calibration or physical acceptance for a new installation.
-Motor status and fault telemetry remain available through the pinned driver's
-`~/robstride_state` topic and services.
+`orbbec_camera` registers `/wrist_mounted_camera/export_config_json` and `/wrist_mounted_camera/set_bag_recording`, which can write caller-selected paths as the driver user. The driver cannot disable them, so run this configuration only on a trusted robot network and DDS domain.
 
 ## Relax-safe poses and Relax at HOME
 
-The arm has no brakes. **Relax at HOME** first ends any gravity-comp float the
-way Stop Gravity Comp does (engage, make JTAC the arm owner, re-anchor at the
-measured pose, restore the configured spring gains); a floating arm sags out of
-the HOME box and never settles, so the driver would refuse relax. It then
-returns HOME under power, waits one
-configured stillness window plus 0.1 s after the jaw move, then calls
-`/robstride_hardware_interface/relax` (`std_srvs/Trigger`). This is a
-request, not an idle timer. A failed HOME prevents the
-relax call. A rejected or unavailable relax service fails the Objective; it
-never falls back to unguarded `set_torque false`. The only automatic request is
-the [optional leader](#optional-star-arm-leader) bridge's: after Mirror ends and
-its HOME recovery succeeds, it runs Relax at HOME once, with the same checks.
+`/robstride_hardware_interface/engage` and `/robstride_hardware_interface/relax` are `std_srvs/Trigger` services.
 
-The matching driver must admit torque-off only when **all seven measured
-joints**, including the jaw, match a named relax-safe pose within its own
-per-joint `tolerance_rad`, satisfy the configured position-span stillness test,
-have fresh fault-free communications, and satisfy the driver's measured and
-commanded stillness checks. **The caller must finish/cancel all trajectory,
-teleop and queued motion before relax.** Command stillness is not proof that
-no future goal is queued; the driver does not inspect Objective/action status.
-Success disables all seven motors and names the matched pose. It leaves the driver and telemetry running. This service is not a
-safety-rated protective stop or power isolation.
+| Service | Contract |
+| --- | --- |
+| `engage` | Checks measured bounds and health, seeds the hold at the measured pose without a step, then reports the maximum step. Every top-level physical arm-motion entry uses **reBot Engage Arm**: engage, make JTAC the arm owner, and restore spring gains. A refusal fails before a controller switch or motion. |
+| `relax` | **Relax at HOME** first ends a gravity-comp float, returns HOME under power, waits for stillness, checks leader idle, then requests guarded torque-off. A float sags out of the HOME box, so the Objective restores spring gains before HOME. |
 
-`/robstride_hardware_interface/engage` is also `std_srvs/Trigger`: enable torque
-only after the driver's measured-bounds and health checks, re-seed the hold at
-the measured pose without a step, and report elapsed milliseconds and maximum
-step. Every top-level physical arm motion entry starts with the shared
-`reBot Engage Arm` subtree: engage, make JTAC the arm owner, then run
-`reBot Set Spring Gains`. It covers Return Home, Mirror's prepare entry,
-Teleoperate, the physical Move to Raised/Move to Rest overrides, and Boston's
-Collect reBot Gravity Data. A refused engage fails before any switch or motion, so nothing moves a
-relaxed arm. Engage while torque is on keeps the runtime gains, so the spring
-step ends any gravity-comp float (kp=0) at the measured pose; the anchor holds
-the jaw where it measures. Start Gravity Comp engages before its float gains.
-The stack family is not wrapped: those Objectives nest each other, and a
-mid-task anchor would release a held cube's squeeze.
-The thermal guard calls the internal Under Power tree and restores its own gains.
-Stock mock/MuJoCo teleop
-remains independent of physical services. The Boston twin inherits the physical
-entries; validation supplies fake Trigger servers, not a second motor owner.
-Relax at HOME checks `reBot Check Leader Idle` before HOME and immediately
-before relax. The `objectives/` definition succeeds because a config without a
-leader has no other command producer. The `leader_objectives/` definition, listed
-by leader-enabled configs, calls `/rebot_leader_bridge/idle` and refuses active
-following, prepared following, or pending HOME recovery without changing bridge
-state; an absent bridge fails closed. Setting `rebot_leader_enabled` alone
-controls only the device launch; the Objective library selects which leaf runs
-(see [Optional Star Arm leader](#optional-star-arm-leader)). A config derived
-from a leader-enabled one that drops the leader must therefore also put the
-`objectives/` definitions of **both** `reBot Check Leader Idle` and
-`reBot Notify Leader Home` in its last Objective library.
-Neither no-leader leaf grants permission to relax or replaces powered HOME.
-Other custom motion entry points must engage explicitly after relaxation;
-relaxation does not authorize them to issue motion directly.
+Finish or cancel all trajectory, teleoperation, and queued motion before Relax at HOME. The driver checks command stillness but cannot inspect Objective or action queues. A failed HOME, idle check, or relax request fails the Objective and never falls back to `set_torque false`.
 
-The one source is [`config/relax_safe_poses.yaml`](config/relax_safe_poses.yaml):
-`version: 1` and `relax_safe_poses` match the pinned driver schema. The latter
-is a list of `{name, joints, stillness}` maps with HOME first. `joints` contains
-exactly `joint1`–`joint7`, each `{position_rad, tolerance_rad}` in radians;
-`stillness` contains positive `window_s` (at most 10 s), `max_span_rad`, and the
-optional positive `max_abs_velocity_rad_s` (default 0.01 rad/s).
-HOME currently targets nominal zero on all seven, with 0.08 rad per-joint
-allowance and a 0.3 s / 0.005 rad position-span window, plus 0.01 rad/s
-absolute-velocity bound. Those tolerances are
-admission bounds, not permission to command the feedback allowances.
+The driver admits relaxation only when all seven measured joints, including the jaw, match a named safe pose within `tolerance_rad`, have fresh fault-free communication, meet position-span and velocity stillness checks, and are within measured bounds. Success disables all motors while the driver and telemetry remain running. Relax is not a safety-rated protective stop or power isolation.
 
-The build derives both stock and Boston `Zeroed Rest` waypoints, SRDF
-`zeroed_rest` named states and HOME XML
-(targets, per-joint skip checks, jaw target and post-jaw wait) from that entry.
-The leader reset/verification, HOME-only tuning and thermal pose gate read the
-same installed file. No new Behavior plugin is needed: the service calls use
-MoveIt Pro 10.2 rc10's stock `CallTriggerService` ports `service_name`,
-`wait_for_server_available_timeout` and `response_timeout`; the existing
-bounded-start/anchoring recovery helpers remain unchanged.
+Custom motion after relaxation must engage explicitly; relaxation does not authorize it to command motion. In a leader-enabled configuration, `reBot Check Leader Idle` fails closed when the bridge is absent, following, prepared to follow, or recovering HOME.
 
-The ros2_control Xacro passes the absolute installed path as hardware parameter
-`relax_safe_poses_file`. The optional Xacro argument of the same name is for
-relocating **the same configuration snapshot**, not silently changing HOME
-only in the driver. A changed HOME must be rebuilt into all consumers. Even
-with symlink-install, the admission file and generated resources are installed
-build snapshots; rebuild stock mock, stock hardware and Boston hardware
-(together with any affected twin) after editing it, then restart the selected
-mock/twin Runtime. MoveIt Pro preserves an existing user `waypoints.yaml`:
-review and update its `Zeroed Rest` entry to the rebuilt value, or archive the
-user waypoint file and let the next start populate the rebuilt defaults. Do
-not redefine HOME in the waypoint editor or edit generated XML independently.
+`config/relax_safe_poses.yaml` has `version: 1` and a `relax_safe_poses` list. Each entry defines exactly `joint1`–`joint7` in motor-frame radians with `position_rad`, `tolerance_rad`, and positive stillness limits. HOME is first: zero targets, `0.08 rad` tolerances, a `0.3 s` / `0.005 rad` position-span window, and a `0.01 rad/s` velocity bound. These are admission bounds, not command targets.
+
+The build derives `Zeroed Rest`, SRDF `zeroed_rest`, and generated HOME XML from this file. The `relax_safe_poses_file` Xacro argument can relocate the same installed snapshot; it does not make a driver-only HOME override. Rebuild affected configurations and restart after changing it. Review an existing user `waypoints.yaml` `Zeroed Rest` entry, or archive that file so Runtime recreates it. Do not redefine HOME in the waypoint editor or edit generated XML independently.
 
 ### Generated Objective library
 
-`return_rebot_leader_home.xml` and `relax_at_home.xml` are built from their
-`.xml.in` templates and installed only into the read-only Objective library
-`rebot_b601_rs_hw_generated_objectives` (`share/rebot_b601_rs_hw_generated_objectives/objectives`),
-which this config lists in `objective_library_paths`. That library has no
-source package, so each Runtime start links the built XML into
-`~/.config/moveit_pro/$MOVEIT_CONFIG_PACKAGE/objectives/`. Libraries of
-workspace packages are read from source, where only the templates exist, so
-the built files cannot live there. Rebuild and restart after changing a
-template or the relax-safe poses file; no manual materialization step is
-needed. Do not edit, clone over or save the generated XML in the UI.
+The build generates `return_rebot_leader_home.xml` and `relax_at_home.xml` from their `.xml.in` templates. It installs them in the read-only `rebot_b601_rs_hw_generated_objectives` library at `share/rebot_b601_rs_hw_generated_objectives/objectives`, which `config/config.yaml` lists in `objective_library_paths`.
+
+Runtime links the built files into `~/.config/moveit_pro/$MOVEIT_CONFIG_PACKAGE/objectives/`; no manual materialization is needed. Rebuild and restart after changing a template or the safe-pose file. Do not edit, clone over, or save the generated XML in the Desktop App.
 
 ### Add a relax-safe pose
 
-1. Before adding an entry, obtain separate authorization for a **measured
-   torque-off settle test of that exact pose** on the supported installation.
-   Plan/collision-check it in the twin first. A waypoint, CAD geometry, or
-   simulated success alone is not evidence that an unbraked arm supports itself.
-2. Record all seven motor-frame joint values, load/tool/cable conditions,
-   measured movement throughout torque-off and settling, faults/communications,
-   and supported recovery/engage results. Keep personnel clear and verify the
-   independent stop/support procedure. Do not reuse HOME's settle result for
-   another pose. Reject a pose that drops, drifts, or cannot re-engage safely.
-3. Add a unique name **after HOME**, all seven measured `joints` entries with
-   `position_rad` and justified positive `tolerance_rad`, and positive
-   `stillness.window_s` and `stillness.max_span_rad` (plus a justified velocity
-   bound if different from 0.01 rad/s). Keep its measured evidence with the
-   installation's commissioning records. Do not widen limits or weaken checks to admit it.
-4. Rebuild the affected packages, run the strict config/generation tests and
-   mock/twin Objectives, then use the separately approved commissioning
-   procedure before physical use. Do not add an untested pose as a placeholder.
+1. Obtain separate authorization for a measured torque-off settle test of that exact pose. Plan and collision-check it in the twin first; a waypoint, CAD geometry, or simulation result does not show that an unbraked arm can support itself.
+2. Record all seven motor-frame positions, load, tool, cable conditions, movement while torque is off and settling, communications and fault state, and supported recovery/engage results. Keep people clear, verify the independent stop and support procedure, and do not reuse HOME's result for another pose.
+3. Add a unique entry after HOME with all seven measured joints and justified positive tolerances and stillness limits. Do not widen limits or weaken checks to admit a pose that drops, drifts, or cannot re-engage safely.
+4. Rebuild affected packages, run strict configuration and generation tests plus mock/twin Objectives, then use the separately approved commissioning procedure before physical use. Do not add an untested placeholder pose.
 
-HOME's folded torque-off settling has existing bench evidence; it is not
-certification of another installation, payload, zero or added pose. This
-change's validation is hardware-free: fake services plus the MuJoCo twin.
-No physical torque-off/engage, CAN/USB access, or real-arm run is authorized.
-Thermal recovery uses the internal, non-runnable **Return reBot Leader Home
-Under Power** tree after its existing all-enabled health preflight; it must
-not call engage while the thermal latch is set. It retains the original
-cancel → HOME → verified OFF → cooling path.
+The existing HOME result is not certification for another installation, payload, zero, or added pose. Fake-service and MuJoCo checks do not authorize real torque-off, engage, CAN, USB, or arm motion.
+
+## Thermal recovery
+
+The physical launch includes the thermal guard; mock and MuJoCo do not. The RobStride driver latches a trip at `100°C` and refuses new activation and torque-enable requests while latched. Cooling alone does not clear the latch.
+
+All motors must report below `75°C`, and a fresh stationary-HOME recovery attestation with all motors off is required. A trip received when every motor is already off remains off; the guard does not request HOME or torque enable.
+
+For a new trip with fresh, healthy feedback from enabled motors, the guard makes JTAC active, anchors the measured seven-joint pose, restores configured arm `kd` then `kp` through `/robstride_hardware_interface/set_data_to_robstride`, cancels active work, returns HOME, verifies stationary HOME, and turns torque off through the owning driver.
+
+A failed anchor, reference check, gain request, cancellation, HOME, or verification leaves the latch set and never disables away from HOME. Gain acknowledgements mean the driver queued a write, not that a motor read back an atomic update; requests are not retried or rolled back. Do not run another motion or gain writer during recovery.
+
+The guard uses the internal, non-runnable **Return reBot Leader Home Under Power** tree after its all-enabled health preflight; it does not call engage while the thermal latch is set. This sequence is integrated software, not physical recovery or no-snap certification. See [source provenance and limitations](docs/source-provenance.md).
+
+## Objectives and operating modes
+
+| Objective or mode | Behavior and operating rule |
+| --- | --- |
+| **Return reBot Leader Home** | Engages first, keeps torque on, holds the jaw during the arm legs, waits 0.5 seconds at HOME, notifies the optional leader, then attempts the configured HOME jaw target. The notification and close are best effort, so a successful HOME result alone does not prove the jaw closed. |
+| **Relax at HOME** | Uses the guarded path above. Mirror requests it automatically only after successful HOME recovery. |
+| **Teleoperate**, **Move to Raised**, and **Move to Rest** | Engage, assign JTAC, and restore spring gains before moving. Teleoperate uses mesh collision checking with no added padding. Validate clearance on the installed arm. |
+| **Start Gravity Comp** | Engages, anchors the measured pose, makes JTAC the arm owner, and sets damped float gains for `joint1`–`joint6`. It retains torque and keeps gravity compensation active. Use only with an attended, thermally protected arm. |
+| **Stop Gravity Comp** | Anchors the measured pose and restores spring gains. It retains torque; it does not move HOME or disable motors. Keep the arm supported and still while switching. |
+| **Record reBot Motion** | Records hand-guided J1–J7 motion to `<recordings_folder>/<motion_name>.yaml`. The folder must already exist, be absolute and mounted into the Runtime, and cannot use `~` or `$HOME`. |
+| **Replay reBot Motion** | Engages, checks the recording against the current planning scene, plans to its first point, replays its recorded timing, and holds spring gains at the final point. It never returns HOME or relaxes. |
+
+`motion_name` is required; an existing name fails before floating unless `overwrite` is true. During recording the jaw stays spring-held. Stop recording restores spring gains and saves the recording; Discard, a refused step, or a failed save restores spring gains and saves nothing.
+
+Use **Stop recording** or **Discard**, not the Objective Stop button. Stopping the Objective leaves float active until a later reBot motion Objective engages. An empty Runtime text field arrives as `null` and is refused for a name or folder.
+
+See [gravity-mode details](docs/gravity-modes.md) and the [behavior reference](docs/rebot-behaviors.md) for controller ordering, gains, and limits.
 
 ## Optional Star Arm leader
 
-Guides: [Star Arm leader-follower demo](docs/leader-follower-demo.md) and
-[behavior reference](docs/rebot-behaviors.md).
+The Star Arm 102 leader is off by default. A stock configuration starts no bridge, lists no leader Objectives, loads no leader Behavior, and does not spawn `leader_position_controller`. For wiring, calibration, operation, and safe shutdown, use the [Star Arm leader-follower demo](docs/leader-follower-demo.md).
 
-**Mirror reBot Leader** lets a Seeed Star Arm 102 (FashionStar servos on one USB
-serial port) drive the arm and jaw through `leader_position_controller`. It is
-off by default: no stock config starts the bridge, lists the leader Objectives,
-loads the leader Behavior or spawns the controller, so a robot without a leader
-runs exactly as before.
-
-| Piece | Location |
-| --- | --- |
-| USB reader, bridge, state machine, native FCL path check | `scripts/rebot_leader*.py` |
-| YAML-selected bridge launch | `launch/rebot_leader.launch.py` (included by `launch/rebot_drivers.launch.py`) |
-| Mirror reBot Leader and the fail-closed idle/HOME-notify subtrees | `leader_objectives/` |
-| `CallRebotLeaderService` Behavior | `rebot_b601_rs_hw::RebotLeaderBehaviorsLoader` |
-| `leader_position_controller` (all seven joints, declared, not spawned) | `rebot_b601_rs_mock` control YAML |
-| Seeed stored-origin calibration (all homing offsets zero) | `config/leader_calibration/rebot_arm_102_leader.json` |
-| FashionStar SDK pin, installed by the workspace `Dockerfile` | `config/leader-requirements.txt` |
-| Volatile jaw torque / J4 speed settings, written only by `rebot_leader_tune.py --apply` at HOME with all motors OFF | `config/rebot_leader_tuning.yaml` |
-
-To enable it, add this to a child config of `rebot_b601_rs_hw` (or of
-`rebot_b601_rs_sim` / `rebot_b601_rs_mock`), then rebuild and restart:
+A leader-enabled child of `rebot_b601_rs_hw`, `rebot_b601_rs_sim`, or `rebot_b601_rs_mock` needs this configuration, then a rebuild and Runtime restart:
 
 ```yaml
 ros_global_params:
   rebot_leader_enabled: true
   # Optional: rebot_leader_port (default /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0)
-  # and rebot_leader_calibration_file (absolute, or relative to this package's share).
+  # Optional: rebot_leader_calibration_file (absolute or relative to this package share)
 ros2_control:
-  controllers_inactive_at_startup:  # Replaces the inherited list; keep its entries.
+  controllers_inactive_at_startup:  # Replaces the inherited list; retain its entries.
     - leader_position_controller
     - joint_velocity_controller
     - gripper_joint_velocity_controller
@@ -392,159 +195,46 @@ objectives:
     rebot_leader:
       - rebot_b601_rs_hw::RebotLeaderBehaviorsLoader
   objective_library_paths:
-    # After the inherited stock library, so these replace its no-leader subtrees.
-    rebot_leader_objectives:
+    rebot_leader_objectives:  # List after the stock library to replace no-leader subtrees.
       package_name: rebot_b601_rs_hw
       relative_path: leader_objectives
 ```
 
-The physical driver launch already includes the leader launch. A mock or MuJoCo
-child has no driver launch, so it also sets `hardware.additional_driver_launch_file`
-to `rebot_b601_rs_hw` / `launch/rebot_leader.launch.py`. Mirror calls the
-driver's `engage` Trigger first, so it runs only on the physical backend.
+The physical driver launch already includes `launch/rebot_leader.launch.py`. A mock or MuJoCo child also needs `hardware.additional_driver_launch_file` with package `rebot_b601_rs_hw` and path `launch/rebot_leader.launch.py`; Mirror calls the real driver's `engage` service first, so it runs only on the physical backend.
 
-Other `ros_global_params`, with their defaults: `rebot_leader_publish_rate`
-(100 Hz, 20–100), `rebot_leader_engage_speed_rad_s` (0.2, joint1–joint6),
-`rebot_leader_engage_jaw_speed_rad_s` (1.0, joint7) and
-`rebot_leader_engage_max_offset_rad` (0.6, arm joints only). Any value other than
-YAML `true`/`false` for `rebot_leader_enabled` fails the launch. The bridge
-checks targets against the selected config's own URDF and SRDF. Like the
-Boston SRDF, the stock SRDF excludes link2/link5, so a folded rest reading
-slightly off HOME (for example J3 -0.01 rad) is not reported as contact.
+Setting `rebot_leader_enabled` alone controls only the device launch. The leader Objective library replaces the stock no-leader subtrees. A child derived from a leader-enabled configuration that drops the leader must put the stock `objectives/` definitions of both `reBot Check Leader Idle` and `reBot Notify Leader Home` in its last Objective library.
+
+| Setting | Default and constraint |
+| --- | --- |
+| `rebot_leader_enabled` | YAML `true` or `false` only; any other value fails launch. |
+| `rebot_leader_publish_rate` | 100 Hz; allowed range 20–100 Hz. |
+| `rebot_leader_engage_speed_rad_s` | `0.2 rad/s` for `joint1`–`joint6`. |
+| `rebot_leader_engage_jaw_speed_rad_s` | `1.0 rad/s` for `joint7`. |
+| `rebot_leader_engage_max_offset_rad` | `0.6 rad` arm-only gross-mismatch gate. |
+
+`rebot_leader_tune.py --apply` writes only volatile jaw-torque and J4-speed settings from `config/rebot_leader_tuning.yaml`. Use it only at healthy HOME with every motor off, never during following, and never to override a mechanical limit.
 
 ### Mirror reBot Leader engage
 
-Mirror still requires fresh leader/follower feedback, the native collision scene,
-a healthy controller handoff and **reBot at HOME**, using the per-joint
-allowances in `config/relax_safe_poses.yaml`. The Objective calls the driver's
-`engage` Trigger before bridge preparation or a controller switch, then makes
-JTAC the arm owner and runs `reBot Set Spring Gains` (the shared
-`reBot Engage Arm` subtree), so a gravity-comp float (kp=0) never reaches
-following. Start it explicitly; recovered USB, a cleared fault or completed HOME does not
-re-engage it automatically. Do not move reBot by hand to match the leader.
+Mirror requires fresh leader and follower feedback, a native collision scene, healthy controller handoff, and reBot at HOME. It engages at the measured follower pose, assigns JTAC, restores spring gains, then eases each joint toward the live leader target while every published target receives native FCL path checking.
 
-Engage seeds its position command from the measured follower pose, clamped
-into the approved joint limits, and eases each joint toward the **live** leader
-target at the engage speeds above. Every candidate step uses the existing
-per-tick native FCL path check before publication. Keep the leader near HOME
-and still while ease-in catches up. Once the published ramp command is within
-**0.02 rad** on every arm joint and **0.05 rad** on the jaw of the current
-target, the bridge does not jump to the leader. The ramp stops there and the
-bridge records the per-joint handoff offset `offset0 = command - leader`. For a
-fixed **0.5 s** it publishes `leader + (1 - a) * offset0`, clamped to the same
-approved joint limits as the seed, with `a` rising linearly from 0 to 1, then
-switches to **direct, uncapped following**. The handoff command therefore moves
-with the live leader plus at most `|offset0| / 0.5 s` (at most 0.04 rad/s on the
-arm and 0.10 rad/s on the jaw), with no step at either end. The handoff always
-ends after 0.5 s, even with a moving or noisy leader. Convergence does not wait
-on the measured follower, so spring-mode steady-state error cannot hold engage
-open. The engage cap is not a normal following-speed limit or a safety-rated
-motion limit.
+Keep the leader near HOME and still during this transition. Do not move reBot by hand to match it. A gross arm mismatch above `rebot_leader_engage_max_offset_rad` refuses; the jaw still obeys native limits and collision checks but has no alignment gate.
 
-A gross arm mismatch beyond `rebot_leader_engage_max_offset_rad` refuses with
-the per-joint signed offset and leader-only correction instructions. There is
-no jaw alignment gate; jaw targets still obey the native limits and collision
-checks. At earlier 0.05/0.10 rad/s caps, handoff-window arm speed measured on a
-bench unit stayed below 0.026 rad/s in two completed engages, with no reported
-jump; the 0.2/1.0 rad/s defaults are the caps used on that unit since. These
-settings are not physical acceptance for another installation.
+After the ramp reaches `0.02 rad` on every arm joint and `0.05 rad` on the jaw, it blends the command offset for 0.5 seconds, then follows directly without an engage-speed cap. These bounded-engage values are not a direct-follow speed limit, safety rating, or physical acceptance for another installation.
 
-The **3 s start limit** applies to starting the ramp, not completing it.
-At engage, the fixed convergence deadline is the largest initial per-joint
-`abs(leader - follower) / engage_speed` plus **5 s**, including the jaw at its
-own speed, and it stays armed until the handoff blend completes. A moving leader
-does not extend that deadline. Timeout, stale data, lost Objective heartbeat,
-collision and Stop/clutch use the stopped command / planned HOME recovery path.
-After that HOME succeeds, the bridge clears its recovery state and sends
-**Relax at HOME** once, so ending Mirror finishes relaxed at HOME. That
-Objective's idle, pose, stillness and health checks still apply; any refusal or
-unavailable server is logged and leaves torque on at HOME. A failed HOME never
-requests relax. If HOME fails, do not disable torque away from HOME; use the
-supported recovery procedure with the operator. After its arm legs, Return reBot
-Leader Home waits 0.5 s and runs `reBot Notify Leader Home`; the leader version
-calls `/rebot_leader_bridge/home_verified` inside `ForceSuccess`. The bridge
-clears its failed-HOME latch only while inactive, with fresh arm feedback within
-0.08 rad of HOME (values and stillness window from the shared HOME entry),
-healthy enabled motors and no thermal trip. It never commands motion or
-re-engages Mirror. Explicitly start Mirror again after successful HOME
-verification. There is no auto-HOME before engage, calibration re-zero or
-reader respawn.
+A Stop, clutch, stale feedback, collision refusal, timeout, or lost Objective heartbeat stops following and starts HOME recovery. After successful HOME, the bridge requests Relax at HOME once. A failed HOME or refused relax leaves torque on; do not disable torque away from HOME. USB recovery, a cleared fault, successful HOME verification, calibration re-zero, and reader respawn never auto-start Mirror.
 
-Offline coverage includes the +0.110 rad shoulder-pan rest offset, arm/jaw step
-bounds and the 0.5 s handoff bound with stationary, moving, faster-than-engage
-and one-count flickering leaders, live-target reversals, all-joint convergence,
-gross refusal, jaw startup, timeout-to-HOME and preserved deadman/start checks.
-Fake-SDK startup exercises the installed bridge and reader without USB or CAN
-access. Offline or MuJoCo proof does not authorize or certify real-arm motion.
+## Troubleshooting and validation
 
-## Stock gravity model
+| Symptom | Check |
+| --- | --- |
+| Physical launch cannot see CAN | Use the host-network launch without `--instance`. Confirm the configured bus name, 1 Mbit/s, and `txqueuelen 1000`; reapply host CAN setup after an adapter replug. |
+| Camera did not start | Confirm device `2bc5:0840`, the host udev rule, `enable_wrist_camera`, and that `orbbec_camera` is built. The probe runs only at startup, so restart after a USB change. A `2bc5:0841` device needs a workspace change before it can be the stock wrist camera. |
+| Camera is detected but cannot open | Confirm `/etc/udev/rules.d/99-obsensor-libusb.rules`, then unplug and reconnect the camera so udev applies it before restarting the Runtime. |
+| Relax is refused | Finish or cancel every active and queued movement, then check the named safe pose, all seven measured joints, fresh fault-free communication, stillness, and leader-idle state. A refusal intentionally leaves torque on. |
+| Thermal latch remains set | Cool all motors below `75°C`, follow the supported stationary-HOME recovery with all motors off, and do not bypass the driver or run another gain writer. |
+| Joint loss or fault | The driver freezes reachable joints. A fault reset alone does not restore command authority; use the supported recovery procedure with an operator. |
 
-The controller uses the nominal `base_link` → `gripper_end` chain, gains
-`[1,1,1,1,1,1]` and zero offsets. Its existing payload interface adds just the two
-supplied finger branches: mass **0.1504 kg**, nominal closed-jaw center
-`[-0.06064800135196754, 0, -0.00000006872199924541491]` m in `gripper_end`.
-The chain already contains the gripper body; adding that body again would double
-count it. The actual URDF retains both moving finger links for planning/physics.
+[Virtual CAN qualification](docs/vcan-qualification.md) tests the driver and this package's controllers against seven fake motors on `vcan`; it also records bench timing and watchdog settings. These checks do not perform or certify physical CAN, USB, activation, torque-off, or arm motion.
 
-Symmetric jaw travel leaves the combined nominal center effectively fixed. The
-URDF's rounded rotations introduce less than 0.16 micrometers of drift over the
-full stroke, bounded by 2.4e-7 Nm in the offline whole-tree comparison. This
-algebraic agreement does not establish the accuracy of nominal physical masses,
-motor-reported torque, sag or float quality. The fitted Boston model is not used,
-and no fitted first moments are substituted into simulation inertias.
-
-The generic controller does not supply position holding, damping, a stop policy
-or a new torque limiter. Hardware feedforward remains subject to the driver's
-existing configured cap and the SDK wire range. Do not infer unbounded delivered
-effort from the controller's commanded-effort topic, or reset to the old driver
-fault-byte-swap branch.
-
-## Start and Stop Gravity Comp
-
-[Start Gravity Comp and Stop Gravity Comp](docs/gravity-modes.md) preserve the
-published measured-pose anchor before damping/stiffness changes. Both first make
-JTAC the arm position owner, so they also work after a teleoperation jog or
-Mirror left another position controller active; gravity stays active. The independent thermal
-recovery sequence remains required during physical use. Source integration and
-offline tests do not certify float quality or motor-side gain delivery.
-
-## Record and Replay reBot Motion
-
-`Record reBot Motion` saves a hand-guided motion of J1-J7 to
-`<recordings_folder>/<motion_name>.yaml`; `Replay reBot Motion` plays it back.
-Both reuse the stock `RecordJointTrajectory`, `SaveJointTrajectoryToYaml`,
-`LoadJointTrajectoryFromYaml` and `ExecuteTrajectory` Behaviors.
-
-- `recordings_folder` is an existing absolute folder inside the Runtime
-  container, outside this repository. Use one that the host mounts, for example
-  under the MoveIt Pro data directory. `~` and `$HOME` are refused, since they
-  resolve inside the container.
-- `motion_name` is required. A taken name fails before the arm floats unless
-  `overwrite` is true.
-- Record engages with spring gains, then asks for Start recording. Start floats
-  J1-J6 (Start Gravity Comp) and records. Stop recording restores spring gains
-  where the arm is released, then saves. Discard, a refused step or a failed
-  save also restores spring gains and saves nothing.
-- Use Stop recording or Discard, not the Objective Stop button. A stopped
-  Objective leaves the float on until the next reBot motion Objective engages.
-- The jaw stays spring-held during the float, so a recording carries the jaw
-  where it is held.
-- Replay engages, checks the recording against the current planning scene and
-  plans an approach to its first point. It then executes the recording with its
-  recorded timing and holds at the last point with spring gains. It never moves
-  HOME or relaxes.
-- An empty run-time text input reaches the tree as `null`, so `null` is refused
-  as a name or folder.
-
-## Verification and rollback
-
-[Virtual CAN qualification](docs/vcan-qualification.md) runs the driver and this
-config's controllers against seven fake motors on `vcan`, and lists the bench
-timing and watchdog settings.
-
-No physical activation, CAN access or arm motion was performed here. Before
-physical use, verify timestamps, all seven measured positions, mode and fault
-telemetry, controller claims, actual stop behavior and reduced-scale motion
-with an operator present. Revert the workspace commit and recursively update
-submodules to restore a prior deployment; never substitute an older SDK pin
-without rechecking fault decoding and driver compatibility.
+Before physical use, verify timestamps, all seven measured positions, mode and fault telemetry, controller claims, actual stop behavior, and reduced-scale motion with an operator present. To restore a prior deployment, use its matching workspace commit and recursively update submodules; do not substitute an older SDK pin without rechecking fault decoding and driver compatibility.
